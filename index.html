@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Casa realista 3D</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101318;font-family:Arial,sans-serif}
+.hud{position:fixed;color:#fff;background:rgba(0,0,0,.55);border-radius:8px;z-index:2;pointer-events:none}
+#info{left:12px;top:12px;padding:10px 12px;font-size:13px;line-height:1.5}
+#tip{bottom:16px;left:50%;transform:translateX(-50%);padding:7px 12px;font-size:13px;display:none}
+#prompt{left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 18px;font-size:15px;cursor:pointer;pointer-events:auto}
+#cross{position:fixed;left:50%;top:50%;width:5px;height:5px;margin:-2px 0 0 -2px;border-radius:50%;background:#fff;box-shadow:0 0 4px #000;z-index:2;pointer-events:none}
+body{touch-action:none;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+#pad{position:fixed;left:14px;bottom:calc(20px + env(safe-area-inset-bottom,0px));display:none;grid-template-columns:repeat(3,62px);grid-template-rows:repeat(3,62px);gap:6px;z-index:3}
+.pu{grid-area:1/2}.pl{grid-area:2/1}.pr{grid-area:2/3}.pd{grid-area:3/2}
+.pb{width:62px;height:62px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.45);color:#fff;font:bold 18px Arial,sans-serif;padding:0;touch-action:none;-webkit-tap-highlight-color:transparent}
+.act{position:fixed;z-index:3;display:none;width:62px;height:62px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.45);color:#fff;font:bold 16px Arial,sans-serif;padding:0;touch-action:none;-webkit-tap-highlight-color:transparent}
+.pressed{background:rgba(255,255,255,.4)!important}
+#btnE{right:22px;bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+#btnT{right:22px;bottom:100px;font-size:13px}
+#btnRun{right:96px;bottom:calc(24px + env(safe-area-inset-bottom,0px));font-size:11px}
+#btnJ{right:96px;bottom:100px;font-size:11px}
+#btnC{right:170px;bottom:100px;font-size:11px}
+#btnP{right:244px;bottom:24px;font-size:11px}
+#btnLQ{left:14px;right:auto;bottom:232px;font-size:11px}
+#btnLZ{left:86px;right:auto;bottom:232px;font-size:11px}
+body.touch #pad{display:grid}
+body.touch .act{display:block}
+body.touch #info{font-size:11px;max-width:60%}
+body.touch #fps{font-size:11px}
+</style>
+</head>
+<body>
+<div id="info" class="hud">WASD: mover · Mouse: olhar · Shift: correr · E: portas e interruptores · T: dia/noite · Espaço: pular · C: agachar · X: deitar · Q/Z: inclinar · V: reduzir movimento · Esc: soltar mouse</div>
+<div id="prompt" class="hud">Clique para começar</div>
+<div id="cross"></div>
+<div id="tip" class="hud"></div>
+<div id="fps" class="hud" style="right:12px;top:12px;padding:4px 8px;font-size:12px">-- FPS</div>
+<div id="pad">
+  <button class="pb pu" data-key="KeyW" aria-label="Andar para frente">▲</button>
+  <button class="pb pl" data-key="KeyA" aria-label="Andar para a esquerda">◀</button>
+  <button class="pb pr" data-key="KeyD" aria-label="Andar para a direita">▶</button>
+  <button class="pb pd" data-key="KeyS" aria-label="Andar para trás">▼</button>
+</div>
+<button id="btnRun" class="act" data-key="ShiftLeft">CORRER</button>
+<button id="btnT" class="act">T<br>dia</button>
+<button id="btnE" class="act">E</button>
+<button id="btnJ" class="act">PULAR</button>
+<button id="btnC" class="act">AGACHAR</button>
+<button id="btnP" class="act">DEITAR</button>
+<button id="btnLQ" class="act" data-key="KeyQ">◀ LEAN</button>
+<button id="btnLZ" class="act" data-key="KeyZ">LEAN ▶</button>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ================= CENA, CÂMERA, RENDERER =================
+// Celular/tablet: controles de toque e qualidade reduzida
+const touchMode=matchMedia('(pointer: coarse)').matches;
+const MOBILE=touchMode;
+if(touchMode) document.body.classList.add('touch');
+
+const scene=new THREE.Scene();
+const dayCol=new THREE.Color(0xa9c4dc), nightCol=new THREE.Color(0x0a1020);
+scene.background=dayCol.clone();
+scene.fog=new THREE.Fog(dayCol.clone(),30,95);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.05,160);
+const renderer=new THREE.WebGLRenderer({antialias:!MOBILE});
+renderer.setPixelRatio(Math.min(devicePixelRatio,MOBILE?1.25:1.5));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=!MOBILE;
+renderer.shadowMap.type=THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate=false;   // sombras só são recalculadas quando algo com sombra se move
+renderer.shadowMap.needsUpdate=true;
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const controls=new PointerLockControls(camera,document.body);
+const prompt=document.getElementById('prompt'), tip=document.getElementById('tip');
+document.addEventListener('click',()=>{ if(!touchMode && !controls.isLocked) controls.lock(); });
+controls.addEventListener('lock',()=>{ prompt.style.display='none'; });
+controls.addEventListener('unlock',()=>{ prompt.style.display='block'; });
+
+// ================= CONSTANTES E MATERIAIS =================
+const H=2.8;   // altura livre das paredes
+const UF=3.0;  // nível do piso do 2º pavimento
+const M=(c,r=0.85,m=0,o={})=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m,...o});
+
+function woodTex(base){
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const g=c.getContext('2d');
+  g.fillStyle=base; g.fillRect(0,0,512,512);
+  for(let p=0;p<512;p+=128){
+    g.fillStyle=`rgba(${Math.random()<.5?0:255},0,0,0.05)`; g.fillRect(0,p,512,128);
+    g.fillStyle='rgba(0,0,0,.45)'; g.fillRect(0,p,512,2);
+    for(let k=0;k<40;k++){
+      g.fillStyle=`rgba(0,0,0,${Math.random()*0.09})`;
+      g.fillRect(Math.random()*512,p+Math.random()*126,40+Math.random()*140,1+Math.random()*2);
+    }
+  }
+  const t=new THREE.CanvasTexture(c);
+  t.colorSpace=THREE.SRGBColorSpace; t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=8;
+  return t;
+}
+const plankTex=woodTex('#8c6a4d');
+// Escala UV pelo tamanho físico do piso (evita textura esticada)
+const plankMat=(w,d)=>{
+  const t=plankTex.clone(); t.repeat.set(w/2.2,d/2.2); t.needsUpdate=true;
+  return new THREE.MeshStandardMaterial({map:t,roughness:0.6});
+};
+
+const wallMat=M(0xe6dfd2,0.95), woodMat=M(0x8a6444,0.6), darkWood=M(0x3b2b20,0.55);
+const fabric=M(0x8d887f,0.98), cushion=M(0xb9b2a5,0.98), rugMat=M(0x9a8e7f,1);
+const furnMat=M(0x6d6a64,0.8), stone=M(0xd9d3c7,0.25), cabinet=M(0xe9e4da,0.55);
+const metal=M(0x9aa0a4,0.3,0.8), darkMat=M(0x1d2023,0.4,0.2), frameMat=M(0x202326,0.4,0.3);
+const doorMat=M(0x6b4a33,0.55), plateMat=M(0xf4f2ee,0.5), ceramic=M(0xf1efe9,0.3);
+const screenMat=M(0x06080b,0.08,0.2), linen=M(0xefebe3,0.9), blanket=M(0x9d8f7a,0.98);
+const pillow=M(0xf3f0ea,0.95), roofMat=M(0x3a332d,0.9), grass=M(0x56643f,1);
+const asphalt=M(0x3a3c3f,0.95), concrete=M(0xa29f97,0.9), trunk=M(0x5a4636,0.9);
+const leaves=M(0x3e5a36,0.9), shadeMat=M(0xd8c7a7,0.85,0,{side:THREE.DoubleSide});
+const mirror=M(0x9fb3bd,0.05,0.9), rail=M(0x1f2226,0.35,0.7), potMat=M(0x9a7d62,0.9);
+const glass=new THREE.MeshStandardMaterial({color:0xcfe6ee,roughness:0.05,transparent:true,opacity:0.25,side:THREE.DoubleSide,depthWrite:false});
+
+// ================= UTILITÁRIOS DE CONSTRUÇÃO =================
+const house=new THREE.Group(); scene.add(house);
+const cols=[], doors=[], interact=[], R={};
+const state={upper:false, feet:0, vy:0, grounded:true, crouch:false, hv:{x:0,z:0}, eye:1.65, bobPhase:0, bobAmp:0, landT:0, landDip:0, fov:70, mode:'IDLE', prone:false, lean:0, shx:0, shz:0, roll:0};
+
+// Peças estáticas são acumuladas por material e fundidas em poucas malhas (flush)
+const batches=new Map();
+function mesh(s,p,mat,round=false){
+  let g=round
+    ? new RoundedBoxGeometry(s[0],s[1],s[2],2,Math.min(0.05,Math.min(...s)*0.45))
+    : new THREE.BoxGeometry(s[0],s[1],s[2]);
+  g=g.toNonIndexed();
+  g.translate(p[0],p[1],p[2]);
+  if(!batches.has(mat)) batches.set(mat,[]);
+  batches.get(mat).push(g);
+}
+function flush(){
+  for(const [mat,arr] of batches){
+    const m=new THREE.Mesh(mergeGeometries(arr,false),mat);
+    m.castShadow=m.receiveShadow=true;
+    house.add(m);
+  }
+  batches.clear();
+}
+// Caixa definida pelos extremos; col=true adiciona colisor AABB
+function box(x0,x1,y0,y1,z0,z1,mat,round=false,col=false){
+  mesh([x1-x0,y1-y0,z1-z0],[(x0+x1)/2,(y0+y1)/2,(z0+z1)/2],mat,round);
+  if(col) cols.push({x0,x1,y0,y1,z0,z1});
+}
+function cyl(rt,rb,h,x,y,z,mat,open=false){
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,20,1,open),mat);
+  m.position.set(x,y,z); m.castShadow=true; house.add(m); return m;
+}
+
+// Janela: vidro e caixilho. ax='x' parede ao longo de X em z=c; ax='z' em x=c
+function win(ax,c,p,q,y0,y1){
+  const cx=(p+q)/2, cy=(y0+y1)/2, t=0.07;
+  const g=new THREE.Mesh(new THREE.PlaneGeometry(q-p,y1-y0),glass);
+  g.position.set(ax==='x'?cx:c, cy, ax==='x'?c:cx);
+  if(ax==='z') g.rotation.y=Math.PI/2;
+  house.add(g);
+  if(ax==='x'){
+    box(p,q,y1-t,y1,c-.04,c+.04,frameMat);
+    box(p,q,y0,y0+t,c-.04,c+.04,frameMat);
+    box(cx-t/2,cx+t/2,y0,y1,c-.04,c+.04,frameMat);
+    box(p-.05,q+.05,y0-.05,y0,c-.12,c+.12,woodMat);
+  } else {
+    box(c-.04,c+.04,y1-t,y1,p,q,frameMat);
+    box(c-.04,c+.04,y0,y0+t,p,q,frameMat);
+    box(c-.04,c+.04,y0,y1,cx-t/2,cx+t/2,frameMat);
+    box(c-.12,c+.12,y0-.05,y0,p-.05,q+.05,woodMat);
+  }
+}
+
+// Parede com aberturas. holes: [início, fim, altura_inicial, altura_final, tipo]
+// tipo: 'win' (janela), 'door' (vão de porta), 'open' (arco). Alturas relativas ao piso lv.
+function wall(ax,c,a0,a1,holes=[],lv=0){
+  const seg=(p,q,h0,h1)=>{
+    if(q-p<0.02||h1-h0<0.02) return;
+    if(ax==='x') box(p,q,lv+h0,lv+h1,c-0.1,c+0.1,wallMat,false,true);
+    else         box(c-0.1,c+0.1,lv+h0,lv+h1,p,q,wallMat,false,true);
+  };
+  let cur=a0;
+  for(const [p,q,h0,h1,t] of [...holes].sort((a,b)=>a[0]-b[0])){
+    seg(cur,p,0,H);
+    seg(p,q,0,h0);
+    seg(p,q,h1,H);
+    if(t==='win') win(ax,c,p,q,lv+h0,lv+h1);
+    cur=q;
+  }
+  seg(cur,a1,0,H);
+}
+
+// Porta: folha articulada na dobradiça (início do vão)
+function door(ax,c,p,q,lv=0){
+  const w=q-p;
+  const piv=new THREE.Group();
+  piv.position.set(ax==='x'?p:c, lv, ax==='x'?c:p);
+  house.add(piv);
+  const leaf=new THREE.Mesh(
+    new THREE.BoxGeometry(ax==='x'?w:0.05, 2.08, ax==='x'?0.05:w), doorMat);
+  leaf.position.set(ax==='x'?w/2:0, 1.04, ax==='x'?0:w/2);
+  leaf.castShadow=leaf.receiveShadow=true;
+  piv.add(leaf);
+  const d={piv, ax, s:0, t:0};
+  const c0 = ax==='x'
+    ? {x0:p,x1:q,z0:c-0.05,z1:c+0.05}
+    : {x0:c-0.05,x1:c+0.05,z0:p,z1:q};
+  d.col={...c0, y0:lv, y1:lv+2.1, door:d};
+  cols.push(d.col);
+  doors.push(d);
+  interact.push({
+    p:new THREE.Vector3((c0.x0+c0.x1)/2, lv+1, (c0.z0+c0.z1)/2),
+    tip:'E: abrir / fechar porta',
+    fn:()=>{ d.t = d.t ? 0 : 1; }
+  });
+}
+
+// Interruptor de parede. (x,z) = eixo da parede; dx/dz = lado em que fica o interruptor
+function sw(x,z,dx,dz,y,room){
+  const pos=[x+dx*0.11, y, z+dz*0.11];
+  mesh(dx?[0.02,0.14,0.1]:[0.1,0.14,0.02], pos, plateMat);
+  interact.push({
+    p:new THREE.Vector3(...pos),
+    tip:'E: ligar / desligar luz',
+    fn:()=>{ R[room].on=!R[room].on; }
+  });
+}
+
+// Luz interna por cômodo (sem sombra). Cada luz ativa aumenta o custo por pixel,
+// então só as MAX_LIGHTS mais próximas de cômodos ligados ficam visíveis a cada quadro.
+const LIGHTS=[], MAX_LIGHTS=MOBILE?3:4;
+function light(room,x,y,z,base,dist,color=0xffd0a0){
+  const l=new THREE.PointLight(color,base,dist,1.5);
+  l.position.set(x,y,z); l.visible=false; scene.add(l);
+  if(!R[room]) R[room]={on:true};
+  LIGHTS.push({l,room});
+}
+
+// Cama com cabeceira. zh = encosto na parede; dir = sentido do corpo (+1 ou -1)
+function bed(cx,zh,dir,y0){
+  const zc=zh+dir*1.1;
+  box(cx-1,cx+1,y0,y0+.3,zc-1.1,zc+1.1,woodMat,true);
+  box(cx-.95,cx+.95,y0+.3,y0+.54,zc-1.05,zc+1.05,linen,true);
+  const bz=zc+dir*.5;
+  box(cx-1,cx+1,y0+.54,y0+.6,bz-.55,bz+.55,blanket,true);
+  const hz=zh+dir*.06;
+  box(cx-1.05,cx+1.05,y0,y0+.95,hz-.07,hz+.07,woodMat,true);
+  for(const s of [-.45,.45]) box(cx+s-.3,cx+s+.3,y0+.54,y0+.68,zh+dir*.45-.18,zh+dir*.45+.18,pillow,true);
+  cols.push({x0:cx-1.05,x1:cx+1.05,y0,y1:y0+.95,z0:Math.min(zh,zh+dir*2.2),z1:Math.max(zh,zh+dir*2.2)});
+}
+
+// ================= PAREDES E LAJES =================
+// --- Térreo ---
+wall('x',-6.5,-9,9,[[-6.5,-2.5,.9,2.2,'win']]);                          // fundo (sala)
+wall('x',6.5,-9,9,[[-6.6,-5.4,0,2.1,'door'],[2,4,.9,2.2,'win']]);        // frente
+wall('z',-9,-6.5,6.5);                                                   // esquerda (TV)
+wall('z',9,-6.5,6.5,[[-4,-2.5,.9,2.2,'win'],[3,4,.9,2.2,'win']]);        // direita
+door('x',6.5,-6.6,-5.4,0);                                               // porta de entrada
+
+wall('z',.5,-6.5,-1);                                                    // sala x corredor de serviço
+wall('z',.5,-1,2.5,[[-.6,1.4,0,2.1,'open']]);                            // arco sala-saguão
+wall('x',2.5,.5,9,[[2,3.2,0,2.1,'open']]);                               // arco saguão-cozinha
+wall('x',-1,.5,9,[[.6,1.4,0,2.1,'door'],[1.5,4.5,0,H,'open'],[4.9,5.7,0,2.1,'door'],[6.7,7.5,0,2.1,'door']]);
+door('x',-1,.6,1.4,0); door('x',-1,4.9,5.7,0); door('x',-1,6.7,7.5,0);
+wall('z',1.5,-6.5,-1); wall('z',4.5,-6.5,-1); wall('z',6,-6.5,-1);
+box(1.5,4.5,0,H,-6.5,-5,wallMat,false,true);                             // massa da escada (térreo)
+
+// --- 2º pavimento ---
+wall('x',-6.5,-9,9,[[-7,-3,.9,2.2,'win']],UF);
+wall('x',6.5,-9,9,[[-7,-5,.9,2.2,'win'],[3,5,.9,2.2,'win']],UF);
+wall('z',-9,-6.5,6.5,[[-4,-2,.9,2.2,'win']],UF);
+wall('z',9,-6.5,6.5,[[-5,-3.5,.9,2.2,'win']],UF);
+wall('z',-1,-6.5,6.5,[[-2.5,-1.7,0,2.1,'door'],[2.8,3.6,0,2.1,'door']],UF);
+door('z',-1,-2.5,-1.7,UF); door('z',-1,2.8,3.6,UF);
+wall('x',0,-9,-1,[],UF);                                                 // separa quartos
+wall('z',6,-6.5,-1,[],UF);                                               // banheiro x galeria
+wall('x',-1,6,9,[[6.7,7.5,0,2.1,'door']],UF);
+door('x',-1,6.7,7.5,UF);
+box(1.45,1.55,UF,UF+1,-5,-1,rail,false,true);                            // guarda-corpo da escada
+box(4.45,4.55,UF,UF+1,-5,-1,rail,false,true);
+box(1.5,4.5,UF,UF+1,-1.05,-.95,rail,false,true);
+
+// --- Lajes e cobertura ---
+box(-9,9,-0.1,0,-6.5,6.5,plankMat(18,13));                               // piso térreo
+box(-9,9,H,UF,-6.5,-5,plankMat(18,1.5));                                 // laje com abertura da escada
+box(-9,1.5,H,UF,-5,6.5,plankMat(10.5,11.5));
+box(4.5,9,H,UF,-5,6.5,plankMat(4.5,11.5));
+box(1.5,4.5,H,UF,-1,6.5,plankMat(3,7.5));
+box(-9.3,9.3,5.8,6.0,-6.8,6.8,roofMat);                                  // telhado
+
+// ================= INTERIOR: SALA DE ESTAR (prioridade visual) =================
+// Sofá em L: assento, encosto, braços, almofadas e chaise
+box(-5.85,-4.6,.12,.42,-1.1,2.1,fabric,true,true);
+box(-4.6,-4.32,.42,1.1,-1.1,2.1,fabric,true);
+box(-5.85,-4.6,.42,.7,-1.1,-.9,fabric,true);
+box(-5.85,-4.6,.42,.7,1.9,2.1,fabric,true);
+for(const zc of [-.4,.5,1.4]){
+  box(-5.82,-4.65,.42,.56,zc-.42,zc+.42,cushion,true);
+  box(-4.65,-4.45,.56,1.05,zc-.42,zc+.42,cushion,true);
+}
+box(-5.85,-4.6,.12,.42,2.1,3.3,fabric,true,true);                        // chaise
+box(-5.8,-4.65,.42,.56,2.15,3.25,cushion,true);
+
+// Mesa de centro e tapete
+box(-7.45,-6.55,.36,.42,-.35,1.35,woodMat,true,true);
+box(-7.3,-6.7,0,.36,-.2,1.2,darkWood,true);
+box(-8.5,-4.5,0,.02,-1.5,2.5,rugMat);
+box(-7.1,-6.9,.42,.62,.7,.9,ceramic,true);                               // vaso
+box(-6.8,-6.5,.42,.5,.0,.3,M(0x67544a,0.9),true);                        // livro
+
+// Painel de TV: rack, televisão e tela
+box(-8.85,-8.4,0,.5,-1.1,2.1,darkWood,true,true);
+box(-8.87,-8.8,.9,1.9,-.4,1.4,darkMat,true);
+box(-8.8,-8.78,1.0,1.8,-.3,1.3,screenMat);
+
+// Janela: cortinas de tecido com dobras
+box(-7.0,-6.6,.05,2.6,-6.36,-6.2,fabric,true);
+box(-2.4,-2.0,.05,2.6,-6.36,-6.2,fabric,true);
+
+// Luminária de piso com cúpula
+cyl(.18,.18,.03,-4.2,.015,-2.4,darkMat);
+cyl(.02,.02,1.5,-4.2,.78,-2.4,darkMat);
+cyl(.22,.32,.4,-4.2,1.6,-2.4,shadeMat,true);
+
+// Quadro e planta
+box(-8.9,-8.86,1.2,2.1,3.8,5.2,M(0x7b8d86,0.9));
+cyl(.22,.16,.35,-1.5,.18,5.4,potMat);
+for(let i=0;i<7;i++){
+  const a=i/7*Math.PI*2;
+  const l=new THREE.Mesh(new THREE.SphereGeometry(.14,12,8),leaves);
+  l.scale.set(.6,1.9,.5); l.position.set(-1.5+Math.cos(a)*.2,.75+(i%2)*.2,5.4+Math.sin(a)*.2);
+  l.rotation.z=Math.cos(a)*.6; l.castShadow=true; house.add(l);
+}
+
+// ================= COZINHA =================
+box(2,8.6,0,.85,5.5,6.2,cabinet,false,true);
+box(2,8.6,.85,.9,5.5,6.2,stone);
+box(2,8.6,1.5,2.3,6.2,6.4,cabinet);
+box(8,8.9,0,1.9,5,5.9,metal,true,true);                                  // geladeira
+box(5.2,6.2,.9,.92,5.6,6.1,darkMat);                                      // fogão
+box(3,3.6,.9,.92,5.7,6.0,metal);                                          // pia
+box(2.8,5.2,0,.9,3.2,3.9,cabinet,true,true);                              // ilha
+box(2.7,5.3,.9,.94,3.1,4.0,stone,true);
+cyl(.18,.1,.16,4,2.35,3.55,shadeMat,true);                                // pendente
+
+// ================= SAGUÃO E ESCADA =================
+for(let i=0;i<16;i++){                                                    // 16 degraus de 0,25 m / 0,1875 m
+  const top=(i+1)*.1875, z1=-1-i*.25;
+  box(1.5,4.5,0,top,z1-.25,z1,woodMat);
+}
+const railAng=Math.atan(.75);
+for(const x of [1.75,4.25]){                                              // corrimão inclinado
+  const r=new THREE.Mesh(new THREE.BoxGeometry(.06,.06,5),rail);
+  r.position.set(x,2.26,-2.43); r.rotation.x=railAng; r.castShadow=true; house.add(r);
+}
+
+// ================= BANHEIROS, LAVANDERIA =================
+// Térreo
+box(8,8.7,0,.42,-6.2,-5.3,ceramic,true,true);                           // vaso
+box(6.15,6.8,0,.88,-3.8,-3,ceramic,true,true);                          // pia
+box(6.1,6.13,1.2,1.9,-4.4,-2.9,mirror);                                  // espelho
+box(7.9,8.8,0,.08,-2.6,-1.3,ceramic,true);                              // base do box
+// Lavanderia
+box(4.6,5.5,0,.85,-6.2,-5.4,M(0xdedad0,.4,.1),true,true);               // máquina
+box(4.6,5.1,1.5,1.55,-6.3,-5.2,woodMat);                                 // prateleira
+
+// 2º pavimento: banheiro
+box(6.2,8.7,3,3.55,-6.3,-5.3,ceramic,true,true);                        // banheira
+box(6.2,6.8,UF,UF+.85,-3.7,-2.9,ceramic,true,true);                     // lavatório
+box(7.9,8.6,UF,UF+.45,-2.4,-1.5,ceramic,true,true);                     // vaso
+
+// ================= QUARTOS =================
+bed(-6.5,-6.3,1,UF);                                                    // quarto principal
+box(-8.9,-8.2,UF,UF+2.1,-3.4,-1,woodMat,true,true);                     // guarda-roupa
+bed(-6.5,.15,1,UF);                                                     // segundo quarto
+
+// ================= EXTERIOR =================
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(160,160),grass);
+ground.rotation.x=-Math.PI/2; ground.position.y=-.12; ground.receiveShadow=true; scene.add(ground);
+const walk=new THREE.Mesh(new THREE.BoxGeometry(80,.02,1.5),concrete);
+walk.position.set(0,-.09,8.75); walk.receiveShadow=true; scene.add(walk);
+const road=new THREE.Mesh(new THREE.BoxGeometry(80,.02,8.5),asphalt);
+road.position.set(0,-.09,14); road.receiveShadow=true; scene.add(road);
+
+function tree(x,z,s){
+  cyl(.16*s,.22*s,2.2*s,x,1.1*s,z,trunk);
+  const c=new THREE.Mesh(new THREE.IcosahedronGeometry(1.4*s,1),leaves);
+  c.position.set(x,3*s,z); c.castShadow=true; scene.add(c);
+}
+tree(-14,-7,1.1); tree(14,-6,1.0); tree(-16,4,1.2); tree(15,6,0.9);
+
+for(const x of [-8.5,-2.5,.5,3.5,6.5]){                                  // arbustos
+  const b=new THREE.Mesh(new THREE.SphereGeometry(.6,14,10),leaves);
+  b.scale.set(1.3,.8,1); b.position.set(x,.35,7); b.castShadow=true; house.add(b);
+}
+box(-6.2,-5.8,2.5,2.7,6.6,6.75,darkMat);                                 // lâmpada da entrada
+
+// ================= LUZES EXTERNAS E CÉU =================
+const sun=new THREE.DirectionalLight(0xfff1dc,2.6);
+sun.position.set(-14,18,10); sun.castShadow=!MOBILE;
+sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20,far:80});
+sun.shadow.bias=-0.0005;
+scene.add(sun);
+const hemi=new THREE.HemisphereLight(0xcfe3ff,0x4a4035,0.6); scene.add(hemi);
+const ambient=new THREE.AmbientLight(0xffffff,0.12); scene.add(ambient);
+const porchLight=new THREE.PointLight(0xffc27d,6,4,1.5);
+porchLight.position.set(-6,2.5,7.2); porchLight.visible=false; scene.add(porchLight);
+LIGHTS.push({l:porchLight,room:'porch'});
+
+// Luzes internas por cômodo (liga/desliga pelo interruptor)
+light('sala',-5,2.5,.5,40,10);
+light('sala',-4.2,1.55,-2.4,12,4.5,0xffc27d);
+light('lobby',2.5,2.55,.8,22,6);
+light('lobby',1,2.55,-3.8,8,4);
+light('cozinha',5,2.55,4.5,30,8);
+light('cozinha',4,2.2,3.55,8,3);
+light('lavanderia',5.2,2.55,-3.5,20,4.5);
+light('banho',7.5,2.55,-3.7,18,5);
+light('QP',-5,UF+2.5,-3.5,22,6);
+light('QS',-5,UF+2.5,3.5,22,6);
+light('galeria',2.5,UF+2.5,2.5,24,7);
+light('banhoUp',7.5,UF+2.5,-3.5,18,5);
+
+// Interruptores
+sw(.5,-4.2,-1,0,1.2,'sala');
+sw(6.5,2.5,0,-1,1.2,'lobby');
+sw(9,4.8,-1,0,1.2,'cozinha');
+sw(4.5,-3.2,1,0,1.2,'lavanderia');
+sw(6,-3.5,1,0,1.2,'banho');
+sw(-1,-4.5,-1,0,UF+1.2,'QP');
+sw(-1,4.8,-1,0,UF+1.2,'QS');
+sw(-1,1.8,1,0,UF+1.2,'galeria');
+sw(6,-3.5,1,0,UF+1.2,'banhoUp');
+
+flush();
+
+// ================= CONTROLES E COLISÃO =================
+const keys={};
+addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  if(e.repeat) return;
+  if(e.code==='KeyE') interactNearest();
+  if(e.code==='KeyT') nightTarget=nightTarget?0:1;
+  if(e.code==='Space') requestJump();
+  if(e.code==='KeyC') toggleCrouch();
+  if(e.code==='KeyV') toggleReduceMotion();
+  if(e.code==='KeyX') toggleProne();
+});
+addEventListener('keyup',e=>{ keys[e.code]=false; });
+
+// Toque: botões na tela para andar, correr, interagir e alternar dia/noite;
+// arrastar em qualquer área livre da tela para olhar
+let yaw=0, pitch=0;
+if(touchMode){
+  document.getElementById('info').textContent='Botões: andar, correr, pular, agachar · Arraste na tela: olhar · E: interagir · T: dia/noite';
+  document.getElementById('cross').style.display='none';
+  prompt.style.display='none';
+
+  // Botões de segurar: enquanto o dedo estiver no botão, a tecla correspondente fica ativa
+  document.querySelectorAll('[data-key]').forEach(b=>{
+    const code=b.dataset.key;
+    b.addEventListener('pointerdown',e=>{ e.preventDefault(); e.stopPropagation(); keys[code]=true; b.classList.add('pressed'); });
+    const release=()=>{ keys[code]=false; b.classList.remove('pressed'); };
+    b.addEventListener('pointerup',release);
+    b.addEventListener('pointercancel',release);
+  });
+  // Se o foco sair da página, solta todas as teclas
+  window.addEventListener('blur',()=>{ for(const k in keys) keys[k]=false; });
+
+  // Botões de ação: um toque executa
+  const btnE=document.getElementById('btnE'), btnT=document.getElementById('btnT');
+  btnE.addEventListener('pointerdown',e=>{ e.preventDefault(); e.stopPropagation(); interactNearest(); });
+  btnT.addEventListener('pointerdown',e=>{
+    e.preventDefault(); e.stopPropagation();
+    nightTarget=nightTarget?0:1;
+    btnT.innerHTML=nightTarget?'T<br>noite':'T<br>dia';
+  });
+
+  const btnJ=document.getElementById('btnJ'), btnC=document.getElementById('btnC');
+  btnJ.addEventListener('pointerdown',e=>{ e.preventDefault(); e.stopPropagation(); requestJump(); });
+  btnC.addEventListener('pointerdown',e=>{ e.preventDefault(); e.stopPropagation(); toggleCrouch(); btnC.classList.toggle('pressed',state.crouch); });
+  document.getElementById('btnP').addEventListener('pointerdown',e=>{ e.preventDefault(); e.stopPropagation(); toggleProne(); });
+
+  // Arrastar para olhar (fora dos botões)
+  let lookId=null, lx=0, ly=0;
+  window.addEventListener('pointerdown',e=>{
+    if(e.target.closest('button')||lookId!==null) return;
+    lookId=e.pointerId; lx=e.clientX; ly=e.clientY;
+  });
+  window.addEventListener('pointermove',e=>{
+    if(e.pointerId!==lookId) return;
+    yaw-=(e.clientX-lx)*0.0045;
+    pitch=Math.max(-1.3,Math.min(1.3,pitch-(e.clientY-ly)*0.0045));
+    lx=e.clientX; ly=e.clientY;
+  });
+  const endLook=e=>{ if(e.pointerId===lookId) lookId=null; };
+  window.addEventListener('pointerup',endLook);
+  window.addEventListener('pointercancel',endLook);
+}
+
+let nightTarget=0, night=0;
+
+const inStair=(x,z)=>x>1.5&&x<4.5&&z>-5&&z<-1;
+// Altura dos degraus na posição z
+const stairY=z=>{ const i=Math.min(15,Math.floor((-1-z)/.25)); return (i+1)*.1875; };
+
+// Altura do piso no ponto (x,z), tratando a transição pela escada
+function floorFor(ox,oz,x,z){
+  let up=state.upper;
+  if(inStair(ox,oz)&&!inStair(x,z)) up = z<-5;
+  const y = inStair(x,z) ? stairY(z) : (up?UF:0);
+  return {y,up};
+}
+// Colisão com o corpo do jogador (altura 0,1–1,2 m a partir dos pés)
+function blockedAt(x,y,z,h=1.2){
+  const PR=.25, y0=y+.1, y1=y+h;
+  for(const c of cols){
+    if(c.door && c.door.s>.35) continue;
+    if(x-PR<c.x1 && x+PR>c.x0 && z-PR<c.z1 && z+PR>c.z0 && y0<c.y1 && y1>c.y0) return true;
+  }
+  return false;
+}
+
+function interactNearest(){
+  let best=null, bd=2;
+  for(const it of interact){
+    const d=camera.position.distanceTo(it.p);
+    if(d<bd){ bd=d; best=it; }
+  }
+  if(best) best.fn();
+}
+
+// Posição inicial: dentro da sala, de frente para a TV
+camera.position.set(-2.4,1.65,4.6);
+camera.rotation.order='YXZ';
+camera.lookAt(-7.5,1.2,.5);
+yaw=camera.rotation.y; pitch=camera.rotation.x;
+
+// ================= JOGADOR: POSTURA, LEAN, GRAVIDADE, CÂMERA CORPORAL =================
+const fwd=new THREE.Vector3(), rgt=new THREE.Vector3();
+const CONFIG={
+  baseFOV:70, sprintFOV:74,             // campo de visão (parado / correndo)
+  walkSpeed:2.4, runSpeed:4.2, crouchSpeed:1.25, proneSpeed:0.8,
+  accel:14, decel:18,                   // inércia (m/s²)
+  gravity:18, jumpHeight:0.9,           // pulo (m)
+  eyeStand:1.65, eyeCrouch:1.05, eyeProne:0.45,  // altura dos olhos (m)
+  proneHeight:0.7,                      // altura do colisor deitado (m); em pé e agachado usa 1,2 m
+  headBobWalk:0.022, headBobRun:0.04,   // balanço vertical da cabeça (m)
+  landingShake:0.12,                    // impacto máximo da aterrissagem (m)
+  leanMax:0.35, leanRoll:0.12,          // lean: deslocamento lateral (m) e inclinação (rad)
+  reduceMotion:false,                   // acessibilidade: reduz balanço, tremor, zoom e inclinação
+  spawn:{x:-2.4,z:4.6}
+};
+// Estados: IDLE, WALK, RUN, CROUCH, PRONE, JUMP, FALL, LAND.
+// CLIMB e INTERACT entram nas fases 6 e 7; as animações de corpo dependem do rig (fase 4).
+let jumpReq=false;
+function requestJump(){ if(state.grounded&&!state.crouch&&!state.prone) jumpReq=true; }
+function toggleCrouch(){
+  if(!state.grounded) return;
+  if(state.prone){ state.prone=false; state.crouch=true; return; }   // de bruços, levanta primeiro até agachado
+  state.crouch=!state.crouch;
+}
+function toggleProne(){
+  if(!state.grounded) return;
+  state.prone=!state.prone; state.crouch=false;
+}
+function toggleReduceMotion(){ CONFIG.reduceMotion=!CONFIG.reduceMotion; }
+function respawn(){
+  camera.position.set(CONFIG.spawn.x,0,CONFIG.spawn.z);
+  Object.assign(state,{feet:0,vy:0,grounded:true,upper:false,landDip:0,crouch:false,prone:false,lean:0,shx:0,shz:0,roll:0});
+  state.hv.x=0; state.hv.z=0;
+}
+
+function moveUpdate(dt){
+  // 0) A câmera pode estar deslocada pelo lean; colisão e movimento usam a base do corpo
+  let bx=camera.position.x-state.shx, bz=camera.position.z-state.shz;
+
+  // 1) Intenção do jogador
+  const canMove=controls.isLocked||touchMode;
+  const mx=canMove?(keys.KeyD?1:0)-(keys.KeyA?1:0):0;
+  const mz=canMove?(keys.KeyS?1:0)-(keys.KeyW?1:0):0;
+  const len=Math.hypot(mx,mz), moving=len>0;
+  const running=moving&&(keys.ShiftLeft||keys.ShiftRight)&&!state.crouch&&!state.prone&&state.grounded;
+  const speed=state.prone?CONFIG.proneSpeed:state.crouch?CONFIG.crouchSpeed:running?CONFIG.runSpeed:CONFIG.walkSpeed;
+  const bodyH=state.prone?CONFIG.proneHeight:1.2;
+
+  // 2) Velocidade horizontal com inércia; no ar o controle é reduzido
+  camera.getWorldDirection(fwd); fwd.y=0; fwd.normalize();
+  rgt.set(-fwd.z,0,fwd.x);
+  const ux=(fwd.x*-mz+rgt.x*mx)/(len||1), uz=(fwd.z*-mz+rgt.z*mx)/(len||1);
+  const rate=(moving?CONFIG.accel:CONFIG.decel)*(state.grounded?1:0.3);
+  state.hv.x+=((moving?ux*speed:0)-state.hv.x)*Math.min(1,rate*dt);
+  state.hv.z+=((moving?uz*speed:0)-state.hv.z)*Math.min(1,rate*dt);
+
+  // 3) Colisão: diagonal, depois cada eixo (desliza na parede)
+  let ff=floorFor(bx,bz,bx,bz);
+  const dx=state.hv.x*dt, dz=state.hv.z*dt;
+  if(dx||dz){
+    let ok=false;
+    for(const [x,z,blk] of [[bx+dx,bz+dz,null],[bx+dx,bz,'z'],[bx,bz+dz,'x']]){
+      const f=floorFor(bx,bz,x,z);
+      if(!blockedAt(x,state.grounded?f.y:state.feet,z,bodyH)){
+        bx=x; bz=z; ff=f; state.upper=f.up; ok=true;
+        if(blk==='z') state.hv.z=0;
+        if(blk==='x') state.hv.x=0;
+        break;
+      }
+    }
+    if(!ok){ state.hv.x=0; state.hv.z=0; }
+  }
+
+  // 4) Chão, gravidade e pulo
+  if(state.grounded){
+    if(jumpReq&&!state.crouch&&!state.prone&&state.mode!=='LAND'){
+      state.vy=Math.sqrt(2*CONFIG.gravity*CONFIG.jumpHeight);
+      state.grounded=false;
+    } else {
+      state.feet=ff.y; state.vy=0;                 // segue o piso e os degraus
+    }
+  }
+  jumpReq=false;
+  if(!state.grounded){
+    const vOld=state.vy;                           // integração trapezoidal: exata para gravidade constante
+    state.vy-=CONFIG.gravity*dt;
+    state.feet+=(vOld+state.vy)*0.5*dt;
+    if(state.vy<=0 && state.feet<=ff.y){
+      const impact=-state.vy;
+      state.feet=ff.y; state.vy=0; state.grounded=true;
+      state.landT=0.12;
+      if(impact>2.5) state.landDip=Math.min(CONFIG.landingShake,impact*0.02);
+    }
+  }
+  if(state.feet<-5||Math.abs(bx)>50||Math.abs(bz)>50){ respawn(); return; }   // reset seguro
+
+  // 5) Lean: desloca e inclina a câmera sem atravessar paredes
+  const leanTarget=state.prone?0:((keys.KeyZ?1:0)-(keys.KeyQ?1:0));
+  state.lean+=(leanTarget-state.lean)*Math.min(1,dt*8);
+  const footY=state.grounded?ff.y:state.feet;
+  let off=state.lean*CONFIG.leanMax;
+  for(let i=0;i<8;i++){
+    if(!blockedAt(bx+rgt.x*off,footY,bz+rgt.z*off,bodyH)) break;
+    off*=0.6;
+  }
+  if(blockedAt(bx+rgt.x*off,footY,bz+rgt.z*off,bodyH)) off=0;
+  state.shx=rgt.x*off; state.shz=rgt.z*off;
+  camera.position.x=bx+state.shx; camera.position.z=bz+state.shz;
+  const rollTarget=-(off/CONFIG.leanMax)*CONFIG.leanRoll;
+  state.roll+=(rollTarget-state.roll)*Math.min(1,dt*8);
+
+  // 6) Câmera corporal: altura dos olhos, balanço, impacto, FOV
+  const spd=Math.hypot(state.hv.x,state.hv.z);
+  const runK=Math.max(0,Math.min(1,(spd-CONFIG.walkSpeed)/(CONFIG.runSpeed-CONFIG.walkSpeed)));
+  const stepping=state.grounded&&spd>0.2;
+  if(stepping) state.bobPhase+=dt*spd*2.2;
+  const bobTarget=stepping?(CONFIG.headBobWalk+(CONFIG.headBobRun-CONFIG.headBobWalk)*runK)*(state.prone?0.3:1):0;
+  state.bobAmp+=(bobTarget-state.bobAmp)*Math.min(1,dt*6);
+  const eyeTarget=state.prone?CONFIG.eyeProne:state.crouch?CONFIG.eyeCrouch:CONFIG.eyeStand;
+  state.eye+=(eyeTarget-state.eye)*Math.min(1,dt*10);
+  state.landT=Math.max(0,state.landT-dt);
+  state.landDip*=Math.max(0,1-dt*9);
+  const k=CONFIG.reduceMotion?0.25:1;
+  const bobY=Math.sin(state.bobPhase*2)*state.bobAmp*k;
+  const micro=CONFIG.reduceMotion?0:Math.sin(performance.now()*0.037)*0.0015*runK;
+  camera.position.y=state.feet+state.eye+bobY-state.landDip*k+micro;
+
+  state.mode=!state.grounded?(state.vy>0?'JUMP':'FALL')
+    :state.landT>0?'LAND'
+    :state.prone?'PRONE'
+    :state.crouch?'CROUCH'
+    :spd<0.3?'IDLE'
+    :runK>0.5?'RUN':'WALK';
+
+  const targetFov=CONFIG.reduceMotion?CONFIG.baseFOV:CONFIG.baseFOV+(CONFIG.sprintFOV-CONFIG.baseFOV)*runK;
+  state.fov+=(targetFov-state.fov)*Math.min(1,dt*5);
+  if(Math.abs(camera.fov-state.fov)>0.01){ camera.fov=state.fov; camera.updateProjectionMatrix(); }
+
+  // Inclinação da câmera: em toque é a rotação completa; no computador só o rolamento
+  if(touchMode) camera.rotation.set(pitch,yaw,state.roll,'YXZ');
+  else camera.rotation.z=state.roll;
+}
+
+// ================= LOOP =================
+const clock=new THREE.Clock();
+const fpsEl=document.getElementById('fps');
+let fpsFrames=0, fpsStart=performance.now();
+const tmpCol=new THREE.Color();
+function frame(){
+  requestAnimationFrame(frame);
+  const dt=Math.min(clock.getDelta(),.05);
+
+  // Transição dia/noite gradual
+  night+=(nightTarget-night)*Math.min(1,dt*1.5);
+  sun.intensity=2.6*(1-night)+.05;
+  hemi.intensity=.55*(1-night)+.12;
+  tmpCol.copy(dayCol).lerp(nightCol,night);
+  scene.background.copy(tmpCol);
+  scene.fog.color.copy(tmpCol);
+
+  // Luzes: só as mais próximas de cômodos ligados (ou a da entrada, à noite) entram no shader
+  const cand=[];
+  for(const L of LIGHTS){
+    L.l.visible=false;
+    const on = L.room==='porch' ? night>0.5 : R[L.room].on;
+    if(!on) continue;
+    const d=L.l.position.distanceTo(camera.position);
+    if(d<14) cand.push({L,d});
+  }
+  cand.sort((a,b)=>a.d-b.d);
+  for(const c of cand.slice(0,MAX_LIGHTS)) c.L.l.visible=true;
+
+  // Portas animadas
+  let moving=false;
+  for(const d of doors){
+    const prev=d.s;
+    d.s+=(d.t-d.s)*Math.min(1,dt*7);
+    d.piv.rotation.y=d.s*1.5*(d.ax==='x'?-1:1);
+    if(Math.abs(d.s-prev)>1e-4) moving=true;
+  }
+  if(moving) renderer.shadowMap.needsUpdate=true;
+
+  moveUpdate(dt);
+
+  // Dica de interação
+  let near=null, nd=2;
+  for(const it of interact){
+    const d=camera.position.distanceTo(it.p);
+    if(d<nd){ nd=d; near=it; }
+  }
+  if((controls.isLocked||touchMode) && near){
+    tip.style.display='block';
+    tip.textContent=touchMode ? near.tip.replace('E:','Botão E:') : near.tip;
+  }
+  else tip.style.display='none';
+
+  fpsFrames++;
+  const now=performance.now();
+  if(now-fpsStart>=500){
+    fpsEl.textContent=Math.round(fpsFrames*1000/(now-fpsStart))+' FPS · '+state.mode;
+    fpsFrames=0; fpsStart=now;
+  }
+
+  renderer.render(scene,camera);
+}
+frame();
+
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
